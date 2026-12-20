@@ -59,7 +59,7 @@ export const browserApi = {
       settings,
       appInfo: {
         name: 'Raytolfas Designer',
-        version: '1.0.0',
+        version: '1.1.0',
         links: [
           { label: 'Website', url: 'https://designer.raytolfas.com' },
           { label: 'Raytolfas', url: 'https://raytolfas.com' },

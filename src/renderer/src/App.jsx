@@ -117,7 +117,7 @@ const DEFAULT_SETTINGS = {
 }
 const DEFAULT_APP_INFO = {
   name: 'Raytolfas Designer',
-  version: '1.0.0',
+  version: '1.1.0',
   links: DEFAULT_LINKS
 }
 const DEFAULT_FONT_SECTIONS = {
