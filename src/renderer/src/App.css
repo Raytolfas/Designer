@@ -56,9 +56,43 @@ select {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 14px 0;
-  gap: 12px;
+  padding: 12px 0;
+  gap: 8px;
+  height: 100%;
   min-height: 0;
+  overflow: hidden;
+}
+
+.toolbar-tools {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+.toolbar-tools::-webkit-scrollbar {
+  width: 4px;
+}
+
+.toolbar-tools::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.toolbar-tools::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+
+.toolbar-tools::-webkit-scrollbar-thumb:hover {
+  background: rgba(162, 80, 255, 0.55);
 }
 
 .toolbar-divider {
@@ -70,24 +104,25 @@ select {
 }
 
 .toolbar-divider-logo {
-  margin-bottom: 6px;
+  margin-bottom: 2px;
 }
 
 .tool-btn {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
   border: none;
   background: none;
-  color: #5f6678;
-  border-radius: 14px;
+  color: #6b7285;
+  border-radius: 12px;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   transition:
-    color 0.18s ease,
-    background 0.18s ease,
-    transform 0.18s ease;
+    color 0.16s ease,
+    background 0.16s ease,
+    transform 0.16s ease;
 }
 
 .tool-btn:hover,
@@ -102,20 +137,29 @@ select {
 }
 
 .tool-btn:disabled:hover {
-  color: #5f6678;
+  color: #6b7285;
   background: none;
   transform: none;
 }
 
 .tool-btn-logo {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
+  background: transparent;
+  border: none;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+}
+
+.tool-btn-logo:hover {
+  background: transparent;
+  transform: scale(1.04);
 }
 
 .tool-logo {
-  width: 26px;
-  height: 26px;
-  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .tool-btn-danger {
@@ -1225,13 +1269,14 @@ select {
 }
 
 .start-brand-icon {
-  width: 48px;
-  height: 48px;
+  width: 52px;
+  height: 52px;
   border-radius: 14px;
-  padding: 8px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  object-fit: contain;
+  padding: 0;
+  background: none;
+  border: none;
+  object-fit: cover;
+  display: block;
 }
 
 .start-app-title {
@@ -1445,9 +1490,18 @@ select {
 }
 
 .about-logo {
-  width: 54px;
-  height: 54px;
-  object-fit: contain;
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  padding: 0;
+  background: none;
+  border: none;
+  object-fit: cover;
+  display: block;
+}
+
+.about-card .about-logo {
+  margin: 0 auto;
 }
 
 .about-links {
@@ -2040,4 +2094,56 @@ select {
   font-size: 11px;
   color: #98a2b3;
   line-height: 1.4;
+}
+
+.param-color-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.param-color-wrap input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--brand);
+  cursor: pointer;
+}
+
+.param-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.param-btn-group input[type='number'] {
+  width: 58px;
+}
+
+.param-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: #c3c9d8;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.param-mini-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+.param-mini-btn.active {
+  background: rgba(162, 80, 255, 0.22);
+  border-color: rgba(162, 80, 255, 0.6);
+  color: #ffffff;
 }

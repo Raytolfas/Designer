@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as fabric from 'fabric'
 import {
+  AlignCenter,
   AlignCenterHorizontal,
   AlignCenterVertical,
   AlignEndHorizontal,
   AlignEndVertical,
+  AlignLeft,
+  AlignRight,
   AlignStartHorizontal,
   AlignStartVertical,
+  Bold,
   Box,
   ChevronDown,
   ChevronRight,
@@ -15,18 +19,26 @@ import {
   Eye,
   EyeOff,
   ExternalLink,
+  FileCode2,
   FilePlus,
+  FlipHorizontal2,
+  FlipVertical2,
   FolderOpen,
   GripVertical,
   Image,
   Info,
+  Italic,
   Lock,
   Maximize2,
   Minus,
+  MousePointer,
   MousePointer2,
   MoveLeft,
   PaintBucket,
+  PenTool,
   Pencil,
+  Pentagon,
+  Pipette,
   Plus,
   Redo2,
   RefreshCcw,
@@ -34,9 +46,12 @@ import {
   Settings,
   Shapes,
   Sparkles,
+  Spline,
   Square,
+  Star,
   Trash2,
   Type,
+  Underline,
   Undo2,
   Unlock,
   X,
@@ -45,6 +60,18 @@ import {
 } from 'lucide-react'
 import appIcon from '../../../resources/icon.png'
 import ImageTracer from './imageTracer'
+import {
+  anchorsToSvgPath,
+  createPolygonPoints,
+  createStarPoints,
+  deleteEditableNode,
+  drawNodeEditorOverlay,
+  drawPenOverlay,
+  extractEditableNodes,
+  hitTestNodeEditor,
+  moveEditableNode,
+  objectToPathString
+} from './vectorTools'
 import { getTranslation, SUPPORTED_LANGUAGES } from './i18n'
 import './App.css'
 
@@ -579,6 +606,13 @@ function App() {
   const floatingPanelButtonRef = useRef(null)
   const activeToolRef = useRef('select')
   const lastSelectedLayerIndexRef = useRef(null)
+  const penAnchorsRef = useRef([])
+  const penPointerRef = useRef(null)
+  const penDragRef = useRef(false)
+  const editingPathRef = useRef(null)
+  const nodeDragRef = useRef(null)
+  const drawShapeRef = useRef(null)
+  const svgInputRef = useRef(null)
 
   const [init, setInit] = useState(false)
   const [size, setSize] = useState(DEFAULT_SIZE)
@@ -620,6 +654,9 @@ function App() {
   const [styleNameDraft, setStyleNameDraft] = useState('New Style')
   const [isRemovingBg, setIsRemovingBg] = useState(false)
   const [isVectorizing, setIsVectorizing] = useState(false)
+  const [penPointCount, setPenPointCount] = useState(0)
+  const [activeNodeIndex, setActiveNodeIndex] = useState(-1)
+  const [editingPathId, setEditingPathId] = useState(null)
   const currentLang = settingsState.language || 'en'
   const t = useCallback((key, params) => getTranslation(currentLang, key, params), [currentLang])
 
@@ -745,7 +782,7 @@ function App() {
     const otherTabsDirty = tabsRef.current.some(
       (tab) => tab.id !== activeTabIdRef.current && tab.dirty
     )
-    window.electronAPI?.setProjectState?.({
+    window.designerAPI?.setProjectState?.({
       dirty: dirty || otherTabsDirty,
       hasContent: hasContent || tabsRef.current.length > 1
     })
@@ -1253,10 +1290,10 @@ function App() {
   }, [])
 
   const exportStylePreset = useCallback(async (preset) => {
-    if (!preset || !window.electronAPI?.saveStyleFile) return
+    if (!preset || !window.designerAPI?.saveStyleFile) return
 
     try {
-      const result = await window.electronAPI.saveStyleFile({
+      const result = await window.designerAPI.saveStyleFile({
         name: preset.name,
         jsonString: JSON.stringify(
           {
@@ -1278,10 +1315,10 @@ function App() {
   }, [])
 
   const importStylePreset = useCallback(async () => {
-    if (!window.electronAPI?.openStyleFile) return
+    if (!window.designerAPI?.openStyleFile) return
 
     try {
-      const result = await window.electronAPI.openStyleFile()
+      const result = await window.designerAPI.openStyleFile()
       if (!result?.content) return
 
       const parsed = JSON.parse(result.content)
@@ -1333,7 +1370,7 @@ function App() {
     const canvas = fabricCanvas.current
     const object = canvas?.getActiveObject()
     if (!canvas || !object || !isImageObject(object) || isRemovingBg) return
-    if (!window.electronAPI?.removeBackground) return
+    if (!window.designerAPI?.removeBackground) return
 
     setIsRemovingBg(true)
     try {
@@ -1365,7 +1402,7 @@ function App() {
         tensorData[2 * 320 * 320 + i] = (b - mean[2]) / std[2]
       }
 
-      const res = await window.electronAPI.removeBackground({ tensorData })
+      const res = await window.designerAPI.removeBackground({ tensorData })
       if (!res || !res.success || !res.maskData) {
         throw new Error(res?.error || 'Background removal failed')
       }
@@ -1664,12 +1701,12 @@ function App() {
         resetEditorState(DEFAULT_SIZE)
       }
     },
-    [currentProject.name, resetEditorState, selectTabId, switchTab, syncProjectState, updateTabs]
+    [currentProject.name, resetEditorState, selectTabId, switchTab, syncProjectState, t, updateTabs]
   )
 
   const saveInactiveTab = useCallback(
     async (tab) => {
-      const result = await window.electronAPI.saveProject({
+      const result = await window.designerAPI.saveProject({
         jsonString: JSON.stringify({
           version: 1,
           size: tab.size,
@@ -1739,7 +1776,7 @@ function App() {
 
   const handleSaveProject = useCallback(
     async ({ saveAs = false, keepMenuOpen = false } = {}) => {
-      if (!fabricCanvas.current || !window.electronAPI) return
+      if (!fabricCanvas.current || !window.designerAPI) return
 
       const data = {
         version: 1,
@@ -1752,7 +1789,7 @@ function App() {
         canvas: fabricCanvas.current.toJSON(CUSTOM_SERIALIZATION_FIELDS)
       }
 
-      const result = await window.electronAPI.saveProject({
+      const result = await window.designerAPI.saveProject({
         jsonString: JSON.stringify(data),
         filePath: !saveAs && currentProject.path ? currentProject.path : null
       })
@@ -1792,7 +1829,7 @@ function App() {
 
   const handleOpenProject = useCallback(
     async (requestedPath = null) => {
-      if (!window.electronAPI?.openProject) return
+      if (!window.designerAPI?.openProject) return
 
       const nextPath =
         typeof requestedPath === 'string'
@@ -1801,7 +1838,7 @@ function App() {
             ? requestedPath.filePath
             : null
 
-      const result = await window.electronAPI.openProject(
+      const result = await window.designerAPI.openProject(
         nextPath ? { filePath: nextPath } : undefined
       )
       if (!result?.content) return
@@ -1930,9 +1967,9 @@ function App() {
   )
 
   const addImageToCanvas = useCallback(async () => {
-    if (!window.electronAPI || !fabricCanvas.current) return
+    if (!window.designerAPI || !fabricCanvas.current) return
 
-    const result = await window.electronAPI.openFile()
+    const result = await window.designerAPI.openFile()
     if (!result) return
 
     await addImageFromSource(`data:${result.mime};base64,${result.base64}`)
@@ -1981,7 +2018,7 @@ function App() {
 
   const handleExport = useCallback(
     async (format) => {
-      if (!fabricCanvas.current || !window.electronAPI?.saveImage) return
+      if (!fabricCanvas.current || !window.designerAPI?.saveImage) return
 
       const exportFormat = ['jpeg', 'svg', 'pdf'].includes(format) ? format : 'png'
 
@@ -1992,7 +2029,7 @@ function App() {
           return
         }
 
-        const result = await window.electronAPI.saveImage(bytes, exportFormat, 0.92)
+        const result = await window.designerAPI.saveImage(bytes, exportFormat, 0.92)
         if (result?.saved || result?.canceled) {
           closeAppMenu()
           return
@@ -2007,58 +2044,192 @@ function App() {
     [closeAppMenu, renderExportBytes]
   )
 
-  const addObj = useCallback(
-    (type) => {
-      const canvas = fabricCanvas.current
-      if (!canvas) return
+  const cancelPenPath = useCallback(() => {
+    penAnchorsRef.current = []
+    penPointerRef.current = null
+    penDragRef.current = false
+    setPenPointCount(0)
+    const canvas = fabricCanvas.current
+    if (canvas) {
+      canvas.clearContext(canvas.contextTop)
+      canvas.requestRenderAll()
+    }
+  }, [])
 
-      const base = {
-        left: 100,
-        top: 100,
-        fill: settingsState.defaultColor,
+  const finishPenPath = useCallback(
+    (closed = false) => {
+      const canvas = fabricCanvas.current
+      const anchors = penAnchorsRef.current
+      if (!canvas || anchors.length < 2) {
+        cancelPenPath()
+        return
+      }
+
+      const pathData = anchorsToSvgPath(anchors, closed)
+      if (!pathData) {
+        cancelPenPath()
+        return
+      }
+
+      const pathObj = new fabric.Path(pathData, {
+        fill: closed ? settingsState.defaultColor : 'transparent',
+        stroke: settingsState.defaultColor,
+        strokeWidth: 3,
+        strokeLineCap: 'round',
+        strokeLineJoin: 'round',
+        objectCaching: false,
         globalCompositeOperation: 'source-over',
         customEffects: normalizeEffects()
-      }
-
-      let object = null
-
-      if (type === 'rect') {
-        object = new fabric.Rect({ ...base, width: 200, height: 200, rx: 0, ry: 0 })
-      }
-      if (type === 'circle') {
-        object = new fabric.Circle({ ...base, radius: 100 })
-      }
-      if (type === 'line') {
-        object = new fabric.Line([100, 100, 300, 100], {
-          stroke: settingsState.defaultColor,
-          strokeWidth: 4
-        })
-      }
-      if (type === 'text') {
-        object = new fabric.IText('Текст', {
-          ...base,
-          fontSize: 48,
-          fontFamily: settingsState.recentFonts[0] || RECOMMENDED_FONTS[0] || 'Inter'
-        })
-      }
-
-      if (!object) return
-
-      ensureObjectMeta(object)
-      object.set({
-        selectable: activeTool === 'select',
-        evented: activeTool === 'select'
       })
 
-      canvas.add(object)
-      if (activeTool === 'select') {
-        canvas.setActiveObject(object)
-      } else {
-        canvas.discardActiveObject()
-      }
-      canvas.requestRenderAll()
+      ensureObjectMeta(pathObj, canvas.getObjects().length)
+      pathObj.set({
+        selectable: true,
+        evented: true
+      })
+
+      penAnchorsRef.current = []
+      penPointerRef.current = null
+      penDragRef.current = false
+      setPenPointCount(0)
+      canvas.clearContext(canvas.contextTop)
+
+      runCanvasMutation((c) => {
+        c.add(pathObj)
+        c.setActiveObject(pathObj)
+      })
+      setActiveTool('select')
     },
-    [activeTool, ensureObjectMeta, settingsState.defaultColor, settingsState.recentFonts]
+    [cancelPenPath, ensureObjectMeta, runCanvasMutation, settingsState.defaultColor]
+  )
+
+  const convertSelectedToPath = useCallback(
+    (targetObject = null, enterNodeMode = false) => {
+      const canvas = fabricCanvas.current
+      const object = targetObject || canvas?.getActiveObject()
+      if (!canvas || !object) return null
+
+      if (getObjectType(object) === 'path') {
+        if (enterNodeMode) {
+          editingPathRef.current = object
+          setEditingPathId(object.id)
+          setActiveNodeIndex(-1)
+          setActiveTool('node')
+        }
+        return object
+      }
+
+      const pathStr = objectToPathString(object)
+      if (!pathStr) return null
+
+      const pathObj = new fabric.Path(pathStr, {
+        fill: object.fill ?? 'transparent',
+        stroke: object.stroke ?? null,
+        strokeWidth: object.strokeWidth ?? 1,
+        strokeDashArray: object.strokeDashArray ? [...object.strokeDashArray] : null,
+        strokeLineCap: object.strokeLineCap || 'butt',
+        strokeLineJoin: object.strokeLineJoin || 'miter',
+        opacity: object.opacity ?? 1,
+        shadow: object.shadow ? new fabric.Shadow(object.shadow) : null,
+        objectCaching: false,
+        globalCompositeOperation: object.globalCompositeOperation || 'source-over',
+        customEffects: normalizeEffects(object.customEffects)
+      })
+
+      pathObj.id = object.id || createObjectId()
+      pathObj.name = object.name || 'PATH'
+
+      runCanvasMutation((c) => {
+        const index = c.getObjects().indexOf(object)
+        c.remove(object)
+        c.add(pathObj)
+        if (index >= 0) c.moveObjectTo(pathObj, index)
+        c.setActiveObject(pathObj)
+      })
+
+      if (enterNodeMode) {
+        editingPathRef.current = pathObj
+        setEditingPathId(pathObj.id)
+        setActiveNodeIndex(-1)
+        setActiveTool('node')
+      }
+
+      return pathObj
+    },
+    [runCanvasMutation]
+  )
+
+  const deleteActiveNode = useCallback(() => {
+    const canvas = fabricCanvas.current
+    const pathObj = editingPathRef.current
+    if (!canvas || !pathObj || activeNodeIndex < 0) return
+
+    const nodes = extractEditableNodes(pathObj)
+    const targetNode = nodes[activeNodeIndex]
+    if (!targetNode) return
+
+    if (deleteEditableNode(pathObj, targetNode.cmdIndex)) {
+      setActiveNodeIndex(-1)
+      canvas.requestRenderAll()
+      commitCanvasState()
+    }
+  }, [activeNodeIndex, commitCanvasState])
+
+  const flipActiveObject = useCallback(
+    (axis) => {
+      applyActiveObjectUpdate((object) => {
+        if (axis === 'x') object.set('flipX', !object.flipX)
+        if (axis === 'y') object.set('flipY', !object.flipY)
+      })
+    },
+    [applyActiveObjectUpdate]
+  )
+
+  const importSvgText = useCallback(
+    async (svgText) => {
+      const canvas = fabricCanvas.current
+      if (!canvas || !svgText) return
+
+      try {
+        const { objects, options } = await fabric.loadSVGFromString(svgText)
+        const valid = (objects || []).filter(Boolean)
+        if (!valid.length) return
+
+        const imported =
+          valid.length === 1
+            ? valid[0]
+            : fabric.util.groupSVGElements(valid, options)
+
+        const scale = Math.min(
+          1,
+          (canvas.width * 0.8) / (imported.width || 1),
+          (canvas.height * 0.8) / (imported.height || 1)
+        )
+        if (scale < 1) imported.scale(scale)
+
+        imported.set({
+          left: (canvas.width - imported.getScaledWidth()) / 2,
+          top: (canvas.height - imported.getScaledHeight()) / 2,
+          selectable: activeToolRef.current === 'select',
+          evented: activeToolRef.current === 'select',
+          globalCompositeOperation: 'source-over',
+          customEffects: normalizeEffects()
+        })
+
+        ensureObjectMeta(imported, canvas.getObjects().length)
+        if (!imported.name) imported.name = `SVG ${canvas.getObjects().length + 1}`
+
+        runCanvasMutation((c) => {
+          c.add(imported)
+          if (activeToolRef.current === 'select') {
+            c.setActiveObject(imported)
+          }
+        })
+      } catch (err) {
+        console.error('Failed to import SVG:', err)
+      }
+    },
+    [ensureObjectMeta, runCanvasMutation]
   )
 
   const moveLayerToIndex = useCallback(
@@ -2441,7 +2612,7 @@ function App() {
 
       const projectFile = files.find((file) => file.name.toLowerCase().endsWith('.rdesign'))
       if (projectFile) {
-        const filePath = window.electronAPI?.getPathForFile?.(projectFile)
+        const filePath = window.designerAPI?.getPathForFile?.(projectFile)
         if (filePath) openProjectRef.current?.(filePath)
         return
       }
@@ -2483,13 +2654,13 @@ function App() {
     let cancelled = false
 
     const loadBootstrapData = async () => {
-      if (!window.electronAPI?.getBootstrapData) {
+      if (!window.designerAPI?.getBootstrapData) {
         bootstrapReadyRef.current = true
         return
       }
 
       try {
-        const data = await window.electronAPI.getBootstrapData()
+        const data = await window.designerAPI.getBootstrapData()
         if (cancelled) return
 
         const nextSettings = { ...DEFAULT_SETTINGS, ...(data?.settings || {}) }
@@ -2534,10 +2705,10 @@ function App() {
   }, [settingsState.snapEnabled, settingsState.snapTolerance])
 
   useEffect(() => {
-    if (!bootstrapReadyRef.current || !window.electronAPI?.saveSettings) return
+    if (!bootstrapReadyRef.current || !window.designerAPI?.saveSettings) return
 
     const timeoutId = setTimeout(() => {
-      window.electronAPI.saveSettings(settingsState).catch?.((error) => {
+      window.designerAPI.saveSettings(settingsState).catch?.((error) => {
         console.error('Failed to save settings:', error)
       })
     }, 180)
@@ -2561,9 +2732,9 @@ function App() {
   }, [currentProject.backgroundColor, currentProject.transparentBackground, init])
 
   useEffect(() => {
-    if (!window.electronAPI?.onAppCloseRequested) return
+    if (!window.designerAPI?.onAppCloseRequested) return
 
-    return window.electronAPI.onAppCloseRequested(async () => {
+    return window.designerAPI.onAppCloseRequested(async () => {
       try {
         const dirtyTabs = tabsRef.current.filter(
           (tab) => tab.id !== activeTabIdRef.current && tab.dirty
@@ -2571,7 +2742,7 @@ function App() {
         for (const tab of dirtyTabs) {
           const tabResult = await saveInactiveTab(tab)
           if (!tabResult?.saved) {
-            window.electronAPI.cancelAppClose?.()
+            window.designerAPI.cancelAppClose?.()
             return
           }
         }
@@ -2580,25 +2751,25 @@ function App() {
           ? await handleSaveProject({ keepMenuOpen: true })
           : { saved: true }
         if (result?.saved) {
-          window.electronAPI.confirmAppClose?.()
+          window.designerAPI.confirmAppClose?.()
         } else if (!result?.canceled) {
           alert('Не удалось сохранить проект. Закрытие отменено.')
-          window.electronAPI.cancelAppClose?.()
+          window.designerAPI.cancelAppClose?.()
         } else {
-          window.electronAPI.cancelAppClose?.()
+          window.designerAPI.cancelAppClose?.()
         }
       } catch (error) {
         console.error('Failed to save on close:', error)
         alert('Не удалось сохранить проект. Закрытие отменено.')
-        window.electronAPI.cancelAppClose?.()
+        window.designerAPI.cancelAppClose?.()
       }
     })
   }, [handleSaveProject, saveInactiveTab])
 
   useEffect(() => {
-    if (!window.electronAPI?.onOpenFilePath) return
+    if (!window.designerAPI?.onOpenFilePath) return
 
-    return window.electronAPI.onOpenFilePath((filePath) => {
+    return window.designerAPI.onOpenFilePath((filePath) => {
       if (filePath) {
         handleOpenProject(filePath)
       }
@@ -2724,7 +2895,7 @@ function App() {
 
       if (isModifierPressed && event.code === 'KeyS') {
         event.preventDefault()
-        if (init && window.electronAPI) {
+        if (init && window.designerAPI) {
           if (event.shiftKey) {
             handleSaveProject({ saveAs: true })
           } else {
@@ -2735,6 +2906,17 @@ function App() {
       }
 
       if (event.key === 'Escape') {
+        if (activeToolRef.current === 'pen' && penAnchorsRef.current.length > 0) {
+          cancelPenPath()
+          return
+        }
+        if (activeToolRef.current === 'node') {
+          editingPathRef.current = null
+          setEditingPathId(null)
+          setActiveNodeIndex(-1)
+          setActiveTool('select')
+          return
+        }
         closeAppMenu()
         setSettingsOpen(false)
         setFontPickerOpen(false)
@@ -2746,18 +2928,69 @@ function App() {
       if (!init) return
       if (isFormField || isCanvasTextEditing) return
 
+      if (event.key === 'Enter' && !isModifierPressed) {
+        if (activeToolRef.current === 'pen' && penAnchorsRef.current.length >= 2) {
+          event.preventDefault()
+          finishPenPath(false)
+          return
+        }
+        if (activeToolRef.current === 'node') {
+          event.preventDefault()
+          editingPathRef.current = null
+          setEditingPathId(null)
+          setActiveNodeIndex(-1)
+          setActiveTool('select')
+          return
+        }
+      }
+
       if (!isModifierPressed && event.code === 'KeyV') {
         setActiveTool('select')
         return
       }
 
+      if (!isModifierPressed && event.code === 'KeyA') {
+        setActiveTool('node')
+        return
+      }
+
       if (!isModifierPressed && event.code === 'KeyP') {
-        setActiveTool('pencil')
+        setActiveTool('pen')
         return
       }
 
       if (!isModifierPressed && event.code === 'KeyB') {
+        setActiveTool('pencil')
+        return
+      }
+
+      if (!isModifierPressed && event.code === 'KeyG') {
         setActiveTool('fill')
+        return
+      }
+
+      if (!isModifierPressed && event.code === 'KeyI') {
+        setActiveTool('eyedropper')
+        return
+      }
+
+      if (!isModifierPressed && event.code === 'KeyR') {
+        setActiveTool('rect')
+        return
+      }
+
+      if (!isModifierPressed && event.code === 'KeyO') {
+        setActiveTool('ellipse')
+        return
+      }
+
+      if (!isModifierPressed && event.code === 'KeyL') {
+        setActiveTool('line')
+        return
+      }
+
+      if (!isModifierPressed && event.code === 'KeyT') {
+        setActiveTool('text')
         return
       }
 
@@ -2854,6 +3087,11 @@ function App() {
       }
 
       if (event.code === 'Delete' || event.code === 'Backspace') {
+        if (activeToolRef.current === 'node' && editingPathRef.current) {
+          event.preventDefault()
+          deleteActiveNode()
+          return
+        }
         const canvas = fabricCanvas.current
         if (!canvas) return
         const active = canvas.getActiveObject()
@@ -2894,7 +3132,10 @@ function App() {
     closeTab,
     copySelection,
     cutSelection,
+    cancelPenPath,
+    deleteActiveNode,
     duplicateLayer,
+    finishPenPath,
     fitToScreen,
     groupSelectedLayers,
     handleCreateProject,
@@ -3147,21 +3388,50 @@ function App() {
     if (!canvas || !init) return
 
     const isSelectTool = activeTool === 'select'
+    const isNodeTool = activeTool === 'node'
+    const isPenTool = activeTool === 'pen'
     const isPencilTool = activeTool === 'pencil'
     const isFillTool = activeTool === 'fill'
+    const isEyedropperTool = activeTool === 'eyedropper'
+    const isDrawShapeTool = ['rect', 'ellipse', 'polygon', 'star', 'line', 'text'].includes(activeTool)
+
+    if (isNodeTool && !editingPathRef.current) {
+      const current = canvas.getActiveObject()
+      if (current && getObjectType(current) === 'path') {
+        editingPathRef.current = current
+        setEditingPathId(current.id)
+      }
+    }
+
+    if (!isPenTool && penAnchorsRef.current.length > 0) {
+      penAnchorsRef.current = []
+      penPointerRef.current = null
+      penDragRef.current = false
+      setPenPointCount(0)
+    }
+
+    if (!isNodeTool) {
+      editingPathRef.current = null
+      nodeDragRef.current = null
+      setEditingPathId(null)
+      setActiveNodeIndex(-1)
+    }
 
     canvas.isDrawingMode = isPencilTool
     canvas.selection = isSelectTool
     canvas.selectionKey = ['shiftKey', 'ctrlKey', 'metaKey']
     canvas.fireRightClick = true
     canvas.stopContextMenu = true
-    canvas.skipTargetFind = isFillTool
-    canvas.defaultCursor = isFillTool ? 'crosshair' : isPencilTool ? 'crosshair' : 'default'
+    canvas.skipTargetFind = isFillTool || isPenTool || isDrawShapeTool || isEyedropperTool
+    canvas.defaultCursor =
+      isFillTool || isPenTool || isPencilTool || isDrawShapeTool || isEyedropperTool
+        ? 'crosshair'
+        : 'default'
 
     canvas.forEachObject((object) => {
       object.selectable = isSelectTool
-      object.evented = isSelectTool
-      object.hoverCursor = isFillTool ? 'crosshair' : 'move'
+      object.evented = isSelectTool || isNodeTool
+      object.hoverCursor = isFillTool ? 'crosshair' : isNodeTool ? 'pointer' : 'move'
     })
 
     if (!isSelectTool) {
@@ -3169,30 +3439,340 @@ function App() {
       clearGuideLines(true)
     }
 
-    const onFillClick = (event) => {
-      if (!isFillTool) return
+    const renderVectorOverlays = () => {
+      const ctx = canvas.contextTop
+      if (!ctx) return
+      canvas.clearContext(ctx)
+      const vpt = canvas.viewportTransform || [1, 0, 0, 1, 0, 0]
+      ctx.save()
+      ctx.transform(vpt[0], vpt[1], vpt[2], vpt[3], vpt[4], vpt[5])
 
-      const target = findFillTarget(canvas, event.e)
-      if (!target) return
+      if (isPenTool && penAnchorsRef.current.length > 0) {
+        const anchors = penAnchorsRef.current
+        const ptr = penPointerRef.current
+        const hoveringFirst =
+          anchors.length >= 3 &&
+          ptr &&
+          Math.hypot(ptr.x - anchors[0].x, ptr.y - anchors[0].y) <= 10
+        drawPenOverlay(ctx, anchors, ptr, hoveringFirst)
+      }
 
-      const changed = applyColorToObject(target, brushColor)
-      if (!changed) return
+      if (isNodeTool && editingPathRef.current) {
+        const nodes = extractEditableNodes(editingPathRef.current)
+        drawNodeEditorOverlay(ctx, nodes, activeNodeIndex)
+      }
 
-      canvas.discardActiveObject()
-      canvas.requestRenderAll()
-      commitCanvasState()
-      event.e.preventDefault?.()
-      event.e.stopPropagation?.()
+      ctx.restore()
     }
 
-    canvas.on('mouse:down', onFillClick)
+    const onDoubleClick = (event) => {
+      if (!isSelectTool) return
+      const target = event.target
+      if (target && getObjectType(target) === 'path') {
+        editingPathRef.current = target
+        setEditingPathId(target.id)
+        setActiveNodeIndex(-1)
+        setActiveTool('node')
+      }
+    }
+
+    const onMouseDown = (event) => {
+      const pointer = canvas.getScenePoint(event.e)
+
+      if (isFillTool) {
+        const target = findFillTarget(canvas, event.e)
+        if (!target) return
+        const changed = applyColorToObject(target, brushColor)
+        if (!changed) return
+        canvas.discardActiveObject()
+        canvas.requestRenderAll()
+        commitCanvasState()
+        event.e.preventDefault?.()
+        event.e.stopPropagation?.()
+        return
+      }
+
+      if (isEyedropperTool) {
+        const lower = canvas.lowerCanvasEl
+        if (!lower) return
+        const retina = canvas.getRetinaScaling?.() || 1
+        const px = clamp(Math.round(pointer.x * retina), 0, lower.width - 1)
+        const py = clamp(Math.round(pointer.y * retina), 0, lower.height - 1)
+        const pixel = lower.getContext('2d')?.getImageData(px, py, 1, 1)?.data
+        if (pixel) {
+          const hex = `#${[pixel[0], pixel[1], pixel[2]]
+            .map((v) => v.toString(16).padStart(2, '0'))
+            .join('')}`
+          setBrushColor(hex)
+          setActiveTool('select')
+        }
+        return
+      }
+
+      if (isPenTool) {
+        const anchors = penAnchorsRef.current
+        if (anchors.length >= 3) {
+          const dist = Math.hypot(pointer.x - anchors[0].x, pointer.y - anchors[0].y)
+          if (dist <= 10) {
+            finishPenPath(true)
+            return
+          }
+        }
+        anchors.push({
+          x: pointer.x,
+          y: pointer.y,
+          handleIn: null,
+          handleOut: null
+        })
+        penDragRef.current = true
+        setPenPointCount(anchors.length)
+        renderVectorOverlays()
+        return
+      }
+
+      if (isNodeTool) {
+        if (editingPathRef.current) {
+          const nodes = extractEditableNodes(editingPathRef.current)
+          const hit = hitTestNodeEditor(nodes, pointer.x, pointer.y, 10)
+          if (hit) {
+            nodeDragRef.current = hit
+            setActiveNodeIndex(hit.nodeIndex)
+            renderVectorOverlays()
+            return
+          }
+        }
+
+        const target = canvas.findTarget(event.e)
+        if (target && getObjectType(target) === 'path') {
+          editingPathRef.current = target
+          setEditingPathId(target.id)
+          setActiveNodeIndex(-1)
+          renderVectorOverlays()
+        } else if (!target) {
+          editingPathRef.current = null
+          setEditingPathId(null)
+          setActiveNodeIndex(-1)
+          renderVectorOverlays()
+        }
+        return
+      }
+
+      if (isDrawShapeTool) {
+        if (activeTool === 'text') {
+          const textObj = new fabric.IText('Text', {
+            left: pointer.x,
+            top: pointer.y,
+            fill: settingsState.defaultColor,
+            fontSize: 48,
+            fontFamily: settingsState.recentFonts[0] || RECOMMENDED_FONTS[0] || 'Inter',
+            globalCompositeOperation: 'source-over',
+            customEffects: normalizeEffects()
+          })
+          ensureObjectMeta(textObj, canvas.getObjects().length)
+          textObj.set({ selectable: true, evented: true })
+          canvas.add(textObj)
+          canvas.setActiveObject(textObj)
+          setActiveTool('select')
+          textObj.enterEditing?.()
+          textObj.selectAll?.()
+          canvas.requestRenderAll()
+          commitCanvasState()
+          return
+        }
+
+        let shape = null
+        const common = {
+          left: pointer.x,
+          top: pointer.y,
+          fill: settingsState.defaultColor,
+          stroke: null,
+          strokeWidth: 0,
+          originX: 'left',
+          originY: 'top',
+          selectable: false,
+          evented: false,
+          globalCompositeOperation: 'source-over',
+          customEffects: normalizeEffects()
+        }
+
+        if (activeTool === 'rect') {
+          shape = new fabric.Rect({ ...common, width: 1, height: 1, rx: 0, ry: 0 })
+        } else if (activeTool === 'ellipse') {
+          shape = new fabric.Ellipse({ ...common, rx: 1, ry: 1 })
+        } else if (activeTool === 'polygon') {
+          shape = new fabric.Polygon(createPolygonPoints(6, 1, 1), common)
+        } else if (activeTool === 'star') {
+          shape = new fabric.Polygon(createStarPoints(5, 1, 1), common)
+        } else if (activeTool === 'line') {
+          shape = new fabric.Line([pointer.x, pointer.y, pointer.x + 1, pointer.y], {
+            stroke: settingsState.defaultColor,
+            strokeWidth: 4,
+            strokeLineCap: 'round',
+            selectable: false,
+            evented: false,
+            globalCompositeOperation: 'source-over',
+            customEffects: normalizeEffects()
+          })
+        }
+
+        if (!shape) return
+        ensureObjectMeta(shape, canvas.getObjects().length)
+        canvas.add(shape)
+        drawShapeRef.current = {
+          tool: activeTool,
+          shape,
+          startX: pointer.x,
+          startY: pointer.y
+        }
+        canvas.requestRenderAll()
+      }
+    }
+
+    const onMouseMove = (event) => {
+      const pointer = canvas.getScenePoint(event.e)
+
+      if (isPenTool && penAnchorsRef.current.length > 0) {
+        penPointerRef.current = pointer
+        if (penDragRef.current) {
+          const last = penAnchorsRef.current[penAnchorsRef.current.length - 1]
+          const dx = pointer.x - last.x
+          const dy = pointer.y - last.y
+          if (Math.hypot(dx, dy) > 3) {
+            last.handleOut = { dx, dy }
+            last.handleIn = { dx: -dx, dy: -dy }
+          }
+        }
+        renderVectorOverlays()
+        return
+      }
+
+      if (isNodeTool && nodeDragRef.current && editingPathRef.current) {
+        moveEditableNode(editingPathRef.current, nodeDragRef.current, pointer.x, pointer.y)
+        canvas.requestRenderAll()
+        renderVectorOverlays()
+        return
+      }
+
+      if (drawShapeRef.current) {
+        const { tool, shape, startX, startY } = drawShapeRef.current
+        let dx = pointer.x - startX
+        let dy = pointer.y - startY
+
+        if (event.e.shiftKey) {
+          if (tool === 'line') {
+            const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4)
+            const dist = Math.hypot(dx, dy)
+            dx = Math.cos(angle) * dist
+            dy = Math.sin(angle) * dist
+          } else {
+            const side = Math.max(Math.abs(dx), Math.abs(dy))
+            dx = dx < 0 ? -side : side
+            dy = dy < 0 ? -side : side
+          }
+        }
+
+        if (tool === 'line') {
+          shape.set({ x2: startX + dx, y2: startY + dy })
+          shape.setCoords()
+        } else {
+          const left = dx < 0 ? startX + dx : startX
+          const top = dy < 0 ? startY + dy : startY
+          const width = Math.max(2, Math.abs(dx))
+          const height = Math.max(2, Math.abs(dy))
+
+          if (tool === 'rect') {
+            shape.set({ left, top, width, height })
+          } else if (tool === 'ellipse') {
+            shape.set({ left, top, rx: width / 2, ry: height / 2 })
+          } else if (tool === 'polygon' || tool === 'star') {
+            const pts =
+              tool === 'polygon'
+                ? createPolygonPoints(6, width / 2, height / 2)
+                : createStarPoints(5, width / 2, height / 2)
+            shape.set({ points: pts })
+            shape.setDimensions?.()
+            shape.set({ left, top })
+          }
+          shape.setCoords()
+        }
+        canvas.requestRenderAll()
+      }
+    }
+
+    const onMouseUp = () => {
+      if (isPenTool && penDragRef.current) {
+        penDragRef.current = false
+        renderVectorOverlays()
+        return
+      }
+
+      if (isNodeTool && nodeDragRef.current) {
+        nodeDragRef.current = null
+        commitCanvasState()
+        renderVectorOverlays()
+        return
+      }
+
+      if (drawShapeRef.current) {
+        const { shape } = drawShapeRef.current
+        drawShapeRef.current = null
+        const tooSmall =
+          (shape.width || 0) < 4 && (shape.height || 0) < 4 && getObjectType(shape) !== 'line'
+        if (tooSmall) {
+          shape.set({
+            width: shape.type === 'rect' ? 120 : shape.width,
+            height: shape.type === 'rect' ? 120 : shape.height
+          })
+          if (shape.type === 'ellipse') {
+            shape.set({ rx: 60, ry: 60 })
+          } else if (shape.type === 'polygon') {
+            shape.set({
+              points:
+                activeTool === 'star'
+                  ? createStarPoints(5, 60, 60)
+                  : createPolygonPoints(6, 60, 60)
+            })
+            shape.setDimensions?.()
+          }
+        }
+        shape.set({ selectable: true, evented: true })
+        shape.setCoords()
+        canvas.setActiveObject(shape)
+        setActiveTool('select')
+        canvas.requestRenderAll()
+        commitCanvasState()
+      }
+    }
+
+    canvas.on('after:render', renderVectorOverlays)
+    canvas.on('mouse:dblclick', onDoubleClick)
+    canvas.on('mouse:down', onMouseDown)
+    canvas.on('mouse:move', onMouseMove)
+    canvas.on('mouse:up', onMouseUp)
     canvas.requestRenderAll()
+    renderVectorOverlays()
 
     return () => {
-      canvas.off('mouse:down', onFillClick)
+      canvas.off('after:render', renderVectorOverlays)
+      canvas.off('mouse:dblclick', onDoubleClick)
+      canvas.off('mouse:down', onMouseDown)
+      canvas.off('mouse:move', onMouseMove)
+      canvas.off('mouse:up', onMouseUp)
       canvas.skipTargetFind = false
+      canvas.clearContext(canvas.contextTop)
     }
-  }, [activeTool, brushColor, clearGuideLines, commitCanvasState, init])
+  }, [
+    activeNodeIndex,
+    activeTool,
+    brushColor,
+    clearGuideLines,
+    commitCanvasState,
+    ensureObjectMeta,
+    finishPenPath,
+    init,
+    settingsState.defaultColor,
+    settingsState.recentFonts
+  ])
 
   useEffect(() => {
     const canvas = fabricCanvas.current
@@ -3364,50 +3944,128 @@ function App() {
         </button>
         <div className="toolbar-divider toolbar-divider-logo" />
 
-        <button
-          className={`tool-btn ${activeTool === 'select' ? 'active' : ''}`}
-          onClick={() => setActiveTool('select')}
-          title={t('toolbar.select')}
-        >
-          <MousePointer2 size={20} />
-        </button>
-        <button
-          className={`tool-btn ${activeTool === 'pencil' ? 'active' : ''}`}
-          onClick={() => setActiveTool('pencil')}
-          title={t('toolbar.pencil')}
-        >
-          <Pencil size={20} />
-        </button>
-        <button
-          className={`tool-btn ${activeTool === 'fill' ? 'active' : ''}`}
-          onClick={() => setActiveTool('fill')}
-          title={t('toolbar.fill')}
-        >
-          <PaintBucket size={20} />
-        </button>
-        <div className="toolbar-divider" />
-        <button className="tool-btn" onClick={() => addObj('rect')} title={t('toolbar.rect')}>
-          <Square size={20} />
-        </button>
-        <button className="tool-btn" onClick={() => addObj('circle')} title={t('toolbar.circle')}>
-          <Circle size={20} />
-        </button>
-        <button className="tool-btn" onClick={() => addObj('line')} title={t('toolbar.line')}>
-          <Minus size={20} />
-        </button>
-        <button className="tool-btn" onClick={() => addObj('text')} title={t('toolbar.text')}>
-          <Type size={20} />
-        </button>
-        <button
-          className="tool-btn"
-          onClick={addImageToCanvas}
-          title={t('toolbar.image')}
-          disabled={!init}
-        >
-          <Image size={20} />
-        </button>
+        <div className="toolbar-tools">
+          <button
+            className={`tool-btn ${activeTool === 'select' ? 'active' : ''}`}
+            onClick={() => setActiveTool('select')}
+            title={t('toolbar.select')}
+          >
+            <MousePointer2 size={20} />
+          </button>
+          <button
+            className={`tool-btn ${activeTool === 'node' ? 'active' : ''}`}
+            onClick={() => setActiveTool('node')}
+            title={t('toolbar.node')}
+          >
+            <MousePointer size={20} />
+          </button>
+          <button
+            className={`tool-btn ${activeTool === 'pen' ? 'active' : ''}`}
+            onClick={() => setActiveTool('pen')}
+            title={t('toolbar.pen')}
+          >
+            <PenTool size={20} />
+          </button>
+          <button
+            className={`tool-btn ${activeTool === 'pencil' ? 'active' : ''}`}
+            onClick={() => setActiveTool('pencil')}
+            title={t('toolbar.pencil')}
+          >
+            <Pencil size={20} />
+          </button>
+          <button
+            className={`tool-btn ${activeTool === 'fill' ? 'active' : ''}`}
+            onClick={() => setActiveTool('fill')}
+            title={t('toolbar.fill')}
+          >
+            <PaintBucket size={20} />
+          </button>
+          <button
+            className={`tool-btn ${activeTool === 'eyedropper' ? 'active' : ''}`}
+            onClick={() => setActiveTool('eyedropper')}
+            title={t('toolbar.eyedropper')}
+          >
+            <Pipette size={20} />
+          </button>
+          <div className="toolbar-divider" />
+          <button
+            className={`tool-btn ${activeTool === 'rect' ? 'active' : ''}`}
+            onClick={() => setActiveTool('rect')}
+            title={t('toolbar.rect')}
+          >
+            <Square size={20} />
+          </button>
+          <button
+            className={`tool-btn ${activeTool === 'ellipse' ? 'active' : ''}`}
+            onClick={() => setActiveTool('ellipse')}
+            title={t('toolbar.circle')}
+          >
+            <Circle size={20} />
+          </button>
+          <button
+            className={`tool-btn ${activeTool === 'polygon' ? 'active' : ''}`}
+            onClick={() => setActiveTool('polygon')}
+            title={t('toolbar.polygon')}
+          >
+            <Pentagon size={20} />
+          </button>
+          <button
+            className={`tool-btn ${activeTool === 'star' ? 'active' : ''}`}
+            onClick={() => setActiveTool('star')}
+            title={t('toolbar.star')}
+          >
+            <Star size={20} />
+          </button>
+          <button
+            className={`tool-btn ${activeTool === 'line' ? 'active' : ''}`}
+            onClick={() => setActiveTool('line')}
+            title={t('toolbar.line')}
+          >
+            <Minus size={20} />
+          </button>
+          <button
+            className={`tool-btn ${activeTool === 'text' ? 'active' : ''}`}
+            onClick={() => setActiveTool('text')}
+            title={t('toolbar.text')}
+          >
+            <Type size={20} />
+          </button>
+          <button
+            className="tool-btn"
+            onClick={addImageToCanvas}
+            title={t('toolbar.image')}
+            disabled={!init}
+          >
+            <Image size={20} />
+          </button>
+          <button
+            className="tool-btn"
+            onClick={() => svgInputRef.current?.click()}
+            title={t('toolbar.importSvg')}
+            disabled={!init}
+          >
+            <FileCode2 size={20} />
+          </button>
+          <input
+            ref={svgInputRef}
+            type="file"
+            accept=".svg,image/svg+xml"
+            style={{ display: 'none' }}
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (!file) return
+              const reader = new FileReader()
+              reader.onload = () => {
+                if (typeof reader.result === 'string') {
+                  importSvgText(reader.result)
+                }
+              }
+              reader.readAsText(file)
+            }}
+          />
+        </div>
 
-        <div style={{ flex: 1 }} />
         <div className="toolbar-divider" />
 
         <button
@@ -3672,6 +4330,24 @@ function App() {
                   </div>
                 )}
 
+                {['rect', 'circle', 'ellipse', 'polygon', 'polyline', 'triangle', 'line', 'path'].includes(
+                  getObjectType(activeObject)
+                ) && (
+                  <div className="param-action-box">
+                    <button
+                      className="param-action-btn"
+                      onClick={() => convertSelectedToPath(activeObject, true)}
+                    >
+                      <Spline size={15} />
+                      <span>
+                        {getObjectType(activeObject) === 'path'
+                          ? t('vector.editNodes')
+                          : t('vector.convertToPath')}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
                 <div className="param-row">
                   <label>X</label>
                   <input
@@ -3691,6 +4367,25 @@ function App() {
                       applyActiveObjectUpdate({ top: Number.parseFloat(event.target.value) || 0 })
                     }
                   />
+                </div>
+                <div className="param-row">
+                  <label>{t('layers.flip')}</label>
+                  <div className="param-btn-group">
+                    <button
+                      className={`param-mini-btn ${activeObject.flipX ? 'active' : ''}`}
+                      onClick={() => flipActiveObject('x')}
+                      title={t('layers.flipH')}
+                    >
+                      <FlipHorizontal2 size={14} />
+                    </button>
+                    <button
+                      className={`param-mini-btn ${activeObject.flipY ? 'active' : ''}`}
+                      onClick={() => flipActiveObject('y')}
+                      title={t('layers.flipV')}
+                    >
+                      <FlipVertical2 size={14} />
+                    </button>
+                  </div>
                 </div>
                 <div className="param-row">
                   <label>{t('layers.opacity')}</label>
@@ -3724,40 +4419,109 @@ function App() {
                     ))}
                   </select>
                 </div>
-                {'fill' in activeObject && (
+                {'fill' in activeObject && !isImageObject(activeObject) && (
                   <div className="param-row">
                     <label>{t('layers.fill')}</label>
-                    <input
-                      type="color"
-                      value={toInputColor(activeObject.fill, settingsState.defaultColor)}
-                      onChange={(event) => applyActiveObjectUpdate({ fill: event.target.value })}
-                    />
+                    <div className="param-color-wrap">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(activeObject.fill && activeObject.fill !== 'transparent')}
+                        onChange={(event) =>
+                          applyActiveObjectUpdate({
+                            fill: event.target.checked
+                              ? settingsState.defaultColor
+                              : 'transparent'
+                          })
+                        }
+                      />
+                      <input
+                        type="color"
+                        disabled={!activeObject.fill || activeObject.fill === 'transparent'}
+                        value={toInputColor(activeObject.fill, settingsState.defaultColor)}
+                        onChange={(event) => applyActiveObjectUpdate({ fill: event.target.value })}
+                      />
+                    </div>
                   </div>
                 )}
-                {'stroke' in activeObject && activeObject.stroke != null && (
-                  <div className="param-row">
-                    <label>{t('layers.stroke')}</label>
-                    <input
-                      type="color"
-                      value={toInputColor(activeObject.stroke, settingsState.defaultColor)}
-                      onChange={(event) => applyActiveObjectUpdate({ stroke: event.target.value })}
-                    />
-                  </div>
-                )}
-                {activeObject.strokeWidth != null && (
-                  <div className="param-row">
-                    <label>{t('layers.thickness')}</label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={Math.round(activeObject.strokeWidth || 1)}
-                      onChange={(event) =>
-                        applyActiveObjectUpdate({
-                          strokeWidth: Math.max(1, Number.parseFloat(event.target.value) || 1)
-                        })
-                      }
-                    />
-                  </div>
+                {!isImageObject(activeObject) && !isGroupObject(activeObject) && (
+                  <>
+                    <div className="param-row">
+                      <label>{t('layers.stroke')}</label>
+                      <div className="param-color-wrap">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(
+                            activeObject.stroke && activeObject.stroke !== 'transparent'
+                          )}
+                          onChange={(event) =>
+                            applyActiveObjectUpdate({
+                              stroke: event.target.checked
+                                ? settingsState.defaultColor
+                                : null,
+                              strokeWidth: event.target.checked
+                                ? Math.max(1, activeObject.strokeWidth || 2)
+                                : 0
+                            })
+                          }
+                        />
+                        <input
+                          type="color"
+                          disabled={!activeObject.stroke || activeObject.stroke === 'transparent'}
+                          value={toInputColor(activeObject.stroke, settingsState.defaultColor)}
+                          onChange={(event) =>
+                            applyActiveObjectUpdate({
+                              stroke: event.target.value,
+                              strokeWidth: Math.max(1, activeObject.strokeWidth || 2)
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                    {activeObject.stroke && activeObject.stroke !== 'transparent' && (
+                      <>
+                        <div className="param-row">
+                          <label>{t('layers.thickness')}</label>
+                          <input
+                            type="number"
+                            min="1"
+                            value={Math.round(activeObject.strokeWidth || 1)}
+                            onChange={(event) =>
+                              applyActiveObjectUpdate({
+                                strokeWidth: Math.max(1, Number.parseFloat(event.target.value) || 1)
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="param-row">
+                          <label>{t('layers.strokeStyle')}</label>
+                          <select
+                            className="param-select"
+                            value={
+                              !activeObject.strokeDashArray?.length
+                                ? 'solid'
+                                : activeObject.strokeDashArray[0] <= 3
+                                  ? 'dotted'
+                                  : 'dashed'
+                            }
+                            onChange={(event) => {
+                              const mode = event.target.value
+                              const dash =
+                                mode === 'dashed'
+                                  ? [10, 6]
+                                  : mode === 'dotted'
+                                    ? [2, 6]
+                                    : null
+                              applyActiveObjectUpdate({ strokeDashArray: dash })
+                            }}
+                          >
+                            <option value="solid">{t('layers.strokeSolid')}</option>
+                            <option value="dashed">{t('layers.strokeDashed')}</option>
+                            <option value="dotted">{t('layers.strokeDotted')}</option>
+                          </select>
+                        </div>
+                      </>
+                    )}
+                  </>
                 )}
                 {activeObject.width != null && (
                   <div className="param-row">
@@ -3822,7 +4586,7 @@ function App() {
                     />
                   </div>
                 )}
-                {activeObject.rx != null && (
+                {activeObject.rx != null && getObjectType(activeObject) === 'rect' && (
                   <div className="param-row">
                     <label>{t('layers.rounding')}</label>
                     <input
@@ -3837,17 +4601,200 @@ function App() {
                   </div>
                 )}
                 {activeTextObject && (
-                  <div className="param-row">
-                    <label>{t('layers.font')}</label>
-                    <button
-                      className="param-font-btn"
-                      onClick={() => {
-                        setFontPickerOpen(true)
-                      }}
-                    >
-                      {activeTextObject.fontFamily || 'Inter'}
-                    </button>
+                  <>
+                    <div className="param-row">
+                      <label>{t('layers.font')}</label>
+                      <button
+                        className="param-font-btn"
+                        onClick={() => {
+                          setFontPickerOpen(true)
+                        }}
+                      >
+                        {activeTextObject.fontFamily || 'Inter'}
+                      </button>
+                    </div>
+                    <div className="param-row">
+                      <label>{t('layers.fontSize')}</label>
+                      <input
+                        type="number"
+                        min="6"
+                        max="512"
+                        value={Math.round(activeTextObject.fontSize || 48)}
+                        onChange={(event) =>
+                          applyActiveObjectUpdate({
+                            fontSize: Math.max(6, Number.parseFloat(event.target.value) || 48)
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="param-row">
+                      <label>{t('layers.textStyle')}</label>
+                      <div className="param-btn-group">
+                        <button
+                          className={`param-mini-btn ${
+                            activeTextObject.fontWeight === 'bold' ? 'active' : ''
+                          }`}
+                          onClick={() =>
+                            applyActiveObjectUpdate({
+                              fontWeight:
+                                activeTextObject.fontWeight === 'bold' ? 'normal' : 'bold'
+                            })
+                          }
+                        >
+                          <Bold size={14} />
+                        </button>
+                        <button
+                          className={`param-mini-btn ${
+                            activeTextObject.fontStyle === 'italic' ? 'active' : ''
+                          }`}
+                          onClick={() =>
+                            applyActiveObjectUpdate({
+                              fontStyle:
+                                activeTextObject.fontStyle === 'italic' ? 'normal' : 'italic'
+                            })
+                          }
+                        >
+                          <Italic size={14} />
+                        </button>
+                        <button
+                          className={`param-mini-btn ${activeTextObject.underline ? 'active' : ''}`}
+                          onClick={() =>
+                            applyActiveObjectUpdate({
+                              underline: !activeTextObject.underline
+                            })
+                          }
+                        >
+                          <Underline size={14} />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="param-row">
+                      <label>{t('layers.textAlign')}</label>
+                      <div className="param-btn-group">
+                        {[
+                          ['left', AlignLeft],
+                          ['center', AlignCenter],
+                          ['right', AlignRight]
+                        ].map(([alignMode, Icon]) => (
+                          <button
+                            key={alignMode}
+                            className={`param-mini-btn ${
+                              (activeTextObject.textAlign || 'left') === alignMode ? 'active' : ''
+                            }`}
+                            onClick={() => applyActiveObjectUpdate({ textAlign: alignMode })}
+                          >
+                            <Icon size={14} />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="param-row">
+                      <label>{t('layers.letterSpacing')}</label>
+                      <input
+                        type="number"
+                        step="10"
+                        value={Math.round(activeTextObject.charSpacing || 0)}
+                        onChange={(event) =>
+                          applyActiveObjectUpdate({
+                            charSpacing: Number.parseFloat(event.target.value) || 0
+                          })
+                        }
+                      />
+                    </div>
+                  </>
+                )}
+                <div className="param-row">
+                  <label>{t('layers.shadow')}</label>
+                  <div className="param-color-wrap">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(activeObject.shadow)}
+                      onChange={(event) =>
+                        applyActiveObjectUpdate({
+                          shadow: event.target.checked
+                            ? new fabric.Shadow({
+                                color: 'rgba(0,0,0,0.45)',
+                                blur: 16,
+                                offsetX: 0,
+                                offsetY: 8
+                              })
+                            : null
+                        })
+                      }
+                    />
+                    {activeObject.shadow && (
+                      <input
+                        type="color"
+                        value={toInputColor(activeObject.shadow.color, '#000000')}
+                        onChange={(event) =>
+                          applyActiveObjectUpdate({
+                            shadow: new fabric.Shadow({
+                              color: event.target.value,
+                              blur: activeObject.shadow?.blur ?? 16,
+                              offsetX: activeObject.shadow?.offsetX ?? 0,
+                              offsetY: activeObject.shadow?.offsetY ?? 8
+                            })
+                          })
+                        }
+                      />
+                    )}
                   </div>
+                </div>
+                {activeObject.shadow && (
+                  <>
+                    <div className="param-row">
+                      <label>{t('layers.shadowBlur')}</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="120"
+                        value={Math.round(activeObject.shadow.blur || 0)}
+                        onChange={(event) =>
+                          applyActiveObjectUpdate({
+                            shadow: new fabric.Shadow({
+                              color: activeObject.shadow?.color || 'rgba(0,0,0,0.45)',
+                              blur: Math.max(0, Number.parseFloat(event.target.value) || 0),
+                              offsetX: activeObject.shadow?.offsetX ?? 0,
+                              offsetY: activeObject.shadow?.offsetY ?? 8
+                            })
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="param-row">
+                      <label>{t('layers.shadowOffset')}</label>
+                      <div className="param-btn-group">
+                        <input
+                          type="number"
+                          value={Math.round(activeObject.shadow.offsetX || 0)}
+                          onChange={(event) =>
+                            applyActiveObjectUpdate({
+                              shadow: new fabric.Shadow({
+                                color: activeObject.shadow?.color || 'rgba(0,0,0,0.45)',
+                                blur: activeObject.shadow?.blur ?? 16,
+                                offsetX: Number.parseFloat(event.target.value) || 0,
+                                offsetY: activeObject.shadow?.offsetY ?? 8
+                              })
+                            })
+                          }
+                        />
+                        <input
+                          type="number"
+                          value={Math.round(activeObject.shadow.offsetY || 0)}
+                          onChange={(event) =>
+                            applyActiveObjectUpdate({
+                              shadow: new fabric.Shadow({
+                                color: activeObject.shadow?.color || 'rgba(0,0,0,0.45)',
+                                blur: activeObject.shadow?.blur ?? 16,
+                                offsetX: activeObject.shadow?.offsetX ?? 0,
+                                offsetY: Number.parseFloat(event.target.value) || 0
+                              })
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                  </>
                 )}
               </>
             )}
@@ -4311,6 +5258,63 @@ function App() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {init && activeTool === 'pen' && (
+        <div className="brush-toolbar">
+          <div className="brush-toolbar-group">
+            <span className="brush-toolbar-label">{t('vector.pen')}</span>
+            <strong>{penPointCount}</strong>
+          </div>
+          <button
+            className="layer-action-btn"
+            onClick={() => finishPenPath(false)}
+            disabled={penPointCount < 2}
+          >
+            {t('vector.finishPath')}
+          </button>
+          <button
+            className="layer-action-btn"
+            onClick={() => finishPenPath(true)}
+            disabled={penPointCount < 3}
+          >
+            {t('vector.closePath')}
+          </button>
+          <button
+            className="layer-action-btn"
+            onClick={cancelPenPath}
+            disabled={penPointCount === 0}
+          >
+            {t('vector.cancelPath')}
+          </button>
+        </div>
+      )}
+
+      {init && activeTool === 'node' && (
+        <div className="brush-toolbar">
+          <div className="brush-toolbar-group">
+            <span className="brush-toolbar-label">{t('vector.nodeEditor')}</span>
+            <strong>{editingPathId ? t('vector.editing') : t('vector.selectPath')}</strong>
+          </div>
+          <button
+            className="layer-action-btn"
+            onClick={deleteActiveNode}
+            disabled={!editingPathId || activeNodeIndex < 0}
+          >
+            {t('vector.deleteNode')}
+          </button>
+          <button
+            className="layer-action-btn"
+            onClick={() => {
+              editingPathRef.current = null
+              setEditingPathId(null)
+              setActiveNodeIndex(-1)
+              setActiveTool('select')
+            }}
+          >
+            {t('vector.done')}
+          </button>
         </div>
       )}
 

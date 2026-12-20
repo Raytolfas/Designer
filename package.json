@@ -1,66 +1,37 @@
 {
   "name": "raytolfas-designer",
   "version": "1.0.0",
-  "description": "Raytolfas Designer — графический редактор на базе Electron и Fabric.js",
-  "main": "./out/main/index.js",
+  "description": "Raytolfas Designer",
   "author": "Raytolfas",
   "homepage": "https://raytolfas.com",
   "scripts": {
     "format": "prettier --write .",
     "lint": "eslint --cache .",
-    "start": "electron-vite preview",
-    "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "dev": "tauri dev",
+    "dev:renderer": "vite --config vite.tauri.config.mjs",
+    "build:renderer": "vite build --config vite.tauri.config.mjs",
+    "build": "tauri build",
     "build:web": "vite build --config vite.config.mjs",
-    "postinstall": "electron-builder install-app-deps",
-    "build:unpack": "npm run build && electron-builder --dir",
-    "build:win": "npm run build && electron-builder --win",
-    "build:mac": "npm run build && electron-builder --mac",
-    "build:linux": "npm run build && electron-builder --linux"
-  },
-  "build": {
-    "appId": "com.raytolfas.designer",
-    "productName": "Raytolfas Designer",
-    "directories": {
-      "output": "dist"
-    },
-    "win": {
-      "icon": "resources/icon.ico",
-      "target": "nsis"
-    },
-    "files": [
-      "out/**/*",
-      "resources/**/*",
-      "config.json"
-    ],
-    "fileAssociations": [
-      {
-        "ext": "rdesign",
-        "name": "Raytolfas Design File",
-        "role": "Editor"
-      }
-    ],
-    "asar": true,
-    "npmRebuild": false
+    "tauri": "tauri"
   },
   "dependencies": {
-    "@electron-toolkit/preload": "^3.0.2",
-    "@electron-toolkit/utils": "^4.0.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-opener": "^2.7.3",
     "fabric": "^7.2.0",
     "lucide-react": "^0.576.0",
     "onnxruntime-web": "^1.31.1"
   },
   "devDependencies": {
-    "@electron-toolkit/eslint-config": "^2.1.0",
-    "@electron-toolkit/eslint-config-prettier": "^3.0.0",
+    "@eslint/js": "^9.39.5",
+    "@tauri-apps/cli": "^2.13.1",
     "@vitejs/plugin-react": "^5.1.1",
-    "electron": "^39.2.6",
-    "electron-builder": "^26.0.12",
-    "electron-vite": "^5.0.0",
     "eslint": "^9.39.1",
+    "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",
+    "globals": "^17.15.0",
     "prettier": "^3.7.4",
     "react": "^19.2.1",
     "react-dom": "^19.2.1",

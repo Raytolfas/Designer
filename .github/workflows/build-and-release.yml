@@ -39,62 +39,59 @@ jobs:
           node-version: 22
           cache: 'npm'
 
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libarchive-tools
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Build renderer and main processes
+      - name: Build Tauri application (Windows & Linux)
+        if: runner.os != 'macOS'
         run: npm run build
 
-      - name: Package with electron-builder (Windows)
-        if: runner.os == 'Windows'
-        run: npx electron-builder --win
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Package with electron-builder (macOS)
+      - name: Build Tauri application (macOS Universal)
         if: runner.os == 'macOS'
-        run: npx electron-builder --mac
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx tauri build --target universal-apple-darwin
 
-      - name: Package with electron-builder (Linux)
-        if: runner.os == 'Linux'
-        run: npx electron-builder --linux
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Collect bundles
+        shell: bash
+        run: |
+          mkdir -p dist-release
+          find src-tauri/target -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" \) -exec cp {} dist-release/ \;
 
       - name: Generate SHA256 checksums (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Get-ChildItem -Path dist/* -Include *.exe,*.zip,*.blockmap | ForEach-Object {
+          Get-ChildItem -Path dist-release/* -Include *.exe,*.msi | ForEach-Object {
             $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "$hash  $($_.Name)" | Out-File -FilePath dist/SHA256SUMS.txt -Append -Encoding utf8
+            "$hash  $($_.Name)" | Out-File -FilePath dist-release/SHA256SUMS.txt -Append -Encoding utf8
           }
 
       - name: Generate SHA256 checksums (Unix)
         if: runner.os != 'Windows'
         run: |
-          cd dist
-          shasum -a 256 *.dmg *.zip *.AppImage *.deb 2>/dev/null > SHA256SUMS.txt || true
+          cd dist-release
+          shasum -a 256 *.dmg *.AppImage *.deb 2>/dev/null > SHA256SUMS.txt || true
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: raytolfas-designer-${{ runner.os }}
-          path: |
-            dist/*.exe
-            dist/*.dmg
-            dist/*.zip
-            dist/*.AppImage
-            dist/*.deb
-            dist/SHA256SUMS.txt
+          path: dist-release/*
 
   release:
     name: Publish Release
@@ -110,7 +107,7 @@ jobs:
       - name: Consolidate release files
         run: |
           mkdir -p release-files
-          find artifacts -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.zip" -o -name "*.AppImage" -o -name "*.deb" -o -name "SHA256SUMS.txt" \) -exec cp {} release-files/ \;
+          find artifacts -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" -o -name "SHA256SUMS.txt" \) -exec cp {} release-files/ \;
           cd release-files
           cat *SHA256SUMS.txt 2>/dev/null | sort -u > ALL_SHA256SUMS.txt || true
 
@@ -120,8 +117,8 @@ jobs:
           tag_name: ${{ inputs.tag_name }}
           files: |
             release-files/*.exe
+            release-files/*.msi
             release-files/*.dmg
-            release-files/*.zip
             release-files/*.AppImage
             release-files/*.deb
             release-files/ALL_SHA256SUMS.txt
