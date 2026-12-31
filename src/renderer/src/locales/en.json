@@ -100,6 +100,13 @@
     "bringToFront": "Bring to Front",
     "sendToBack": "Send to Back",
     "ungroup": "Ungroup",
+    "fillSolid": "Solid",
+    "fillLinear": "Linear",
+    "fillRadial": "Radial",
+    "gradientColors": "Colors",
+    "gradientAngle": "Angle",
+    "useAsMask": "Use as Mask",
+    "releaseMask": "Release Mask",
     "vectorize": "Vectorize (SVG)",
     "vectorizeBw": "Vectorize (B&W)",
     "vectorizing": "Vectorizing...",
@@ -213,5 +220,25 @@
     "clearRecentFonts": "Clear",
     "languageSelect": "Interface Language",
     "version": "Version"
+  },
+  "export": {
+    "title": "Export",
+    "format": "Format",
+    "scale": "Scale",
+    "quality": "Quality",
+    "transparentBg": "Transparent Background",
+    "outputSize": "Output Size",
+    "cancel": "Cancel",
+    "action": "Export",
+    "failed": "Failed to export image."
+  },
+  "updates": {
+    "title": "Updates",
+    "check": "Check for updates",
+    "checking": "Checking...",
+    "installing": "Installing...",
+    "latest": "You are on the latest version.",
+    "available": "Version {version} is available",
+    "install": "Update to {version}"
   }
 }

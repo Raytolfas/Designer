@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag (e.g. v1.1.0)'
+        description: 'Release Tag (e.g. v1.2.0)'
         required: true
-        default: 'v1.1.0'
+        default: 'v1.2.0'
         type: string
       create_release:
         description: 'Publish as GitHub Release'
@@ -60,23 +60,29 @@ jobs:
 
       - name: Build Tauri application (Windows & Linux)
         if: runner.os != 'macOS'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npm run build
 
       - name: Build Tauri application (macOS Universal)
         if: runner.os == 'macOS'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --target universal-apple-darwin
 
       - name: Collect bundles
         shell: bash
         run: |
           mkdir -p dist-release
-          find src-tauri/target -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" \) -exec cp {} dist-release/ \;
+          find src-tauri/target -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.tar.gz" -o -name "*.zip" -o -name "*.sig" \) -exec cp {} dist-release/ \;
 
       - name: Generate SHA256 checksums (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Get-ChildItem -Path dist-release/* -Include *.exe,*.msi | ForEach-Object {
+          Get-ChildItem -Path dist-release/* -Include *.exe,*.msi,*.zip | ForEach-Object {
             $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$hash  $($_.Name)" | Out-File -FilePath dist-release/SHA256SUMS.txt -Append -Encoding utf8
           }
@@ -85,7 +91,7 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           cd dist-release
-          shasum -a 256 *.dmg *.AppImage *.deb 2>/dev/null > SHA256SUMS.txt || true
+          shasum -a 256 *.dmg *.AppImage *.deb *.tar.gz 2>/dev/null > SHA256SUMS.txt || true
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -104,12 +110,38 @@ jobs:
         with:
           path: artifacts
 
-      - name: Consolidate release files
+      - name: Consolidate release files and latest.json
+        env:
+          TAG_NAME: ${{ inputs.tag_name }}
         run: |
           mkdir -p release-files
-          find artifacts -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" -o -name "SHA256SUMS.txt" \) -exec cp {} release-files/ \;
+          find artifacts -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.tar.gz" -o -name "*.zip" -o -name "*.sig" -o -name "SHA256SUMS.txt" \) -exec cp {} release-files/ \;
           cd release-files
           cat *SHA256SUMS.txt 2>/dev/null | sort -u > ALL_SHA256SUMS.txt || true
+          node -e "
+            const fs = require('fs');
+            const tag = process.env.TAG_NAME || 'v1.2.0';
+            const version = tag.replace(/^v/, '');
+            const base = 'https://github.com/Raytolfas/Designer/releases/download/' + encodeURIComponent(tag) + '/';
+            const files = fs.readdirSync('.');
+            const findSig = (re) => {
+              const sig = files.find((f) => f.endsWith('.sig') && re.test(f));
+              if (!sig) return null;
+              const asset = sig.slice(0, -4);
+              if (!files.includes(asset)) return null;
+              return { url: base + encodeURIComponent(asset), signature: fs.readFileSync(sig, 'utf8').trim() };
+            };
+            const platforms = {};
+            const win = findSig(/setup\.exe\.sig$/) || findSig(/\.msi\.zip\.sig$/);
+            const mac = findSig(/\.app\.tar\.gz\.sig$/);
+            const linux = findSig(/\.AppImage\.tar\.gz\.sig$/) || findSig(/\.AppImage\.sig$/);
+            if (win) platforms['windows-x86_64'] = win;
+            if (mac) { platforms['darwin-aarch64'] = mac; platforms['darwin-x86_64'] = mac; }
+            if (linux) platforms['linux-x86_64'] = linux;
+            if (Object.keys(platforms).length) {
+              fs.writeFileSync('latest.json', JSON.stringify({ version, pub_date: new Date().toISOString(), platforms }, null, 2));
+            }
+          "
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -121,6 +153,10 @@ jobs:
             release-files/*.dmg
             release-files/*.AppImage
             release-files/*.deb
+            release-files/*.tar.gz
+            release-files/*.zip
+            release-files/*.sig
+            release-files/latest.json
             release-files/ALL_SHA256SUMS.txt
           generate_release_notes: true
           draft: false

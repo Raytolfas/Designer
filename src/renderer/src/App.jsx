@@ -117,7 +117,7 @@ const DEFAULT_SETTINGS = {
 }
 const DEFAULT_APP_INFO = {
   name: 'Raytolfas Designer',
-  version: '1.1.0',
+  version: '1.2.0',
   links: DEFAULT_LINKS
 }
 const DEFAULT_FONT_SECTIONS = {
@@ -267,6 +267,56 @@ const toInputColor = (value, fallback = '#A250FF') => {
     .map((part) => Number.parseInt(part, 10).toString(16).padStart(2, '0'))
 
   return `#${r}${g}${b}`
+}
+
+const isGradientFill = (fill) =>
+  Boolean(fill && typeof fill === 'object' && Array.isArray(fill.colorStops) && fill.type)
+
+const getGradientStops = (fill, fallback = '#A250FF') => {
+  if (!isGradientFill(fill)) {
+    return [toInputColor(fill, fallback), '#3b82f6']
+  }
+  const c1 = fill.colorStops[0]?.color || fallback
+  const c2 = fill.colorStops[fill.colorStops.length - 1]?.color || '#3b82f6'
+  return [toInputColor(c1, fallback), toInputColor(c2, '#3b82f6')]
+}
+
+const getGradientAngle = (fill) => {
+  if (!isGradientFill(fill) || fill.type !== 'linear' || !fill.coords) return 135
+  const { x1 = 0, y1 = 0, x2 = 1, y2 = 1 } = fill.coords
+  const deg = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI
+  return Math.round((deg + 360) % 360)
+}
+
+const buildGradientFill = (type, color1, color2, angleDeg = 135) => {
+  if (type === 'radial') {
+    return new fabric.Gradient({
+      type: 'radial',
+      gradientUnits: 'percentage',
+      coords: { x1: 0.5, y1: 0.5, r1: 0, x2: 0.5, y2: 0.5, r2: 0.5 },
+      colorStops: [
+        { offset: 0, color: color1 },
+        { offset: 1, color: color2 }
+      ]
+    })
+  }
+  const rad = ((Number(angleDeg) || 0) * Math.PI) / 180
+  const dx = Math.cos(rad) * 0.5
+  const dy = Math.sin(rad) * 0.5
+  return new fabric.Gradient({
+    type: 'linear',
+    gradientUnits: 'percentage',
+    coords: {
+      x1: Number((0.5 - dx).toFixed(4)),
+      y1: Number((0.5 - dy).toFixed(4)),
+      x2: Number((0.5 + dx).toFixed(4)),
+      y2: Number((0.5 + dy).toFixed(4))
+    },
+    colorStops: [
+      { offset: 0, color: color1 },
+      { offset: 1, color: color2 }
+    ]
+  })
 }
 
 const uniqueFonts = (fonts) =>
@@ -580,7 +630,6 @@ function App() {
   const spacePressedRef = useRef(false)
   const isPanningRef = useRef(false)
   const panStartRef = useRef({ x: 0, y: 0 })
-  const viewOffsetRef = useRef({ x: 0, y: 0 })
   const guideLinesRef = useRef([])
   const historyRef = useRef({ past: [], current: null, future: [] })
   const isRestoringRef = useRef(false)
@@ -640,7 +689,6 @@ function App() {
   const [fontSearch, setFontSearch] = useState('')
   const [systemFonts, setSystemFonts] = useState(RECOMMENDED_FONTS)
   const [appInfo, setAppInfo] = useState(DEFAULT_APP_INFO)
-  const [viewOffset, setViewOffset] = useState({ x: 0, y: 0 })
   const [isPanning, setIsPanning] = useState(false)
   const [currentProject, setCurrentProject] = useState(DEFAULT_PROJECT)
   const [recentProjects, setRecentProjects] = useState([])
@@ -657,12 +705,24 @@ function App() {
   const [penPointCount, setPenPointCount] = useState(0)
   const [activeNodeIndex, setActiveNodeIndex] = useState(-1)
   const [editingPathId, setEditingPathId] = useState(null)
+  const [exportModalOpen, setExportModalOpen] = useState(false)
+  const [exportConfig, setExportConfig] = useState({
+    format: 'png',
+    scale: 1,
+    quality: 92,
+    transparent: false
+  })
+  const [updateState, setUpdateState] = useState({
+    status: 'idle',
+    version: '',
+    error: ''
+  })
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false)
   const currentLang = settingsState.language || 'en'
   const t = useCallback((key, params) => getTranslation(currentLang, key, params), [currentLang])
 
   zoomRef.current = zoom
   currentProjectRef.current = currentProject
-  viewOffsetRef.current = viewOffset
   activeToolRef.current = activeTool
 
   const activeObject = fabricCanvas.current?.getActiveObject() || null
@@ -1123,8 +1183,6 @@ function App() {
       setMenuView('main')
       setActiveTool('select')
       setZoom(DEFAULT_ZOOM)
-      setViewOffset({ x: 0, y: 0 })
-      viewOffsetRef.current = { x: 0, y: 0 }
       zoomRef.current = DEFAULT_ZOOM
       setSize(nextSize)
       setDraftSize(nextSize)
@@ -1980,19 +2038,24 @@ function App() {
     closeAppMenu()
   }, [addImageToCanvas, closeAppMenu])
 
-  const renderExportBytes = useCallback(async (format) => {
+  const renderExportBytes = useCallback(async (format, options = {}) => {
     const liveCanvas = fabricCanvas.current
     if (!liveCanvas) return null
+
+    const scale = clamp(Number(options.scale) || 1, 1, 4)
+    const quality = clamp((Number(options.quality) || 92) / 100, 0.1, 1)
+    const forceTransparent = Boolean(options.transparent)
 
     const exportCanvas = await liveCanvas.clone(CUSTOM_SERIALIZATION_FIELDS)
 
     try {
       exportCanvas.discardActiveObject?.()
-      if (
-        (format === 'jpeg' || format === 'pdf') &&
-        (projectAppearanceRef.current.transparentBackground || !exportCanvas.backgroundColor)
-      ) {
-        exportCanvas.backgroundColor = '#ffffff'
+      if (format === 'jpeg' || format === 'pdf') {
+        if (projectAppearanceRef.current.transparentBackground || !exportCanvas.backgroundColor) {
+          exportCanvas.backgroundColor = '#ffffff'
+        }
+      } else if (forceTransparent) {
+        exportCanvas.backgroundColor = 'rgba(0,0,0,0)'
       }
       exportCanvas.renderAll()
 
@@ -2001,13 +2064,22 @@ function App() {
       }
 
       if (format === 'pdf') {
-        const jpegUrl = exportCanvas.toDataURL({ format: 'jpeg', quality: 0.95 })
-        return buildPdfFromJpeg(dataUrlToBytes(jpegUrl), exportCanvas.width, exportCanvas.height)
+        const jpegUrl = exportCanvas.toDataURL({
+          format: 'jpeg',
+          quality,
+          multiplier: scale
+        })
+        return buildPdfFromJpeg(
+          dataUrlToBytes(jpegUrl),
+          exportCanvas.width * scale,
+          exportCanvas.height * scale
+        )
       }
 
       const dataUrl = exportCanvas.toDataURL({
         format,
-        quality: format === 'jpeg' ? 0.92 : 1
+        quality: format === 'jpeg' ? quality : 1,
+        multiplier: scale
       })
 
       return dataUrlToBytes(dataUrl)
@@ -2017,31 +2089,130 @@ function App() {
   }, [])
 
   const handleExport = useCallback(
-    async (format) => {
+    async (format, options = {}) => {
       if (!fabricCanvas.current || !window.designerAPI?.saveImage) return
 
       const exportFormat = ['jpeg', 'svg', 'pdf'].includes(format) ? format : 'png'
+      const quality = clamp((Number(options.quality) || 92) / 100, 0.1, 1)
 
       try {
-        const bytes = await renderExportBytes(exportFormat)
+        const bytes = await renderExportBytes(exportFormat, options)
         if (!bytes) {
-          alert('Не удалось экспортировать изображение.')
+          alert(t('export.failed'))
           return
         }
 
-        const result = await window.designerAPI.saveImage(bytes, exportFormat, 0.92)
+        const result = await window.designerAPI.saveImage(bytes, exportFormat, quality)
         if (result?.saved || result?.canceled) {
+          setExportModalOpen(false)
           closeAppMenu()
           return
         }
 
-        alert('Не удалось экспортировать изображение.')
+        alert(t('export.failed'))
       } catch (error) {
         console.error('Failed to export image:', error)
-        alert('Не удалось экспортировать изображение.')
+        alert(t('export.failed'))
       }
     },
-    [closeAppMenu, renderExportBytes]
+    [closeAppMenu, renderExportBytes, t]
+  )
+
+  const handleCheckUpdates = useCallback(async ({ silent = false } = {}) => {
+    if (!window.designerAPI?.checkForUpdates || window.designerAPI?.isWeb) return
+    if (!silent) {
+      setUpdateState({ status: 'checking', version: '', error: '' })
+    }
+    const result = await window.designerAPI.checkForUpdates()
+    if (result?.available) {
+      setUpdateBannerDismissed(false)
+      setUpdateState({
+        status: 'available',
+        version: result.version || '',
+        error: ''
+      })
+      return
+    }
+    if (silent) return
+    if (result?.error) {
+      setUpdateState({
+        status: 'error',
+        version: '',
+        error: result.error
+      })
+    } else {
+      setUpdateState({ status: 'latest', version: '', error: '' })
+    }
+  }, [])
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!window.designerAPI?.installUpdate || window.designerAPI?.isWeb) return
+    setUpdateState((current) => ({ ...current, status: 'installing', error: '' }))
+    const result = await window.designerAPI.installUpdate()
+    if (result && !result.installed && result.error) {
+      setUpdateState((current) => ({
+        ...current,
+        status: 'error',
+        error: result.error
+      }))
+    }
+  }, [])
+
+  const applyClipMaskFromSelection = useCallback(() => {
+    const canvas = fabricCanvas.current
+    if (!canvas) return
+    const active = canvas.getActiveObject()
+    let objects = []
+    if (isActiveSelection(active)) {
+      objects = active.getObjects()
+    } else if (selectedObjectIds.length === 2) {
+      objects = canvas.getObjects().filter((obj) => selectedObjectIds.includes(obj.id))
+    }
+    if (objects.length !== 2) return
+
+    const canvasObjects = canvas.getObjects()
+    const sorted = [...objects].sort((a, b) => canvasObjects.indexOf(a) - canvasObjects.indexOf(b))
+    const [target, mask] = sorted
+
+    runCanvasMutation((c) => {
+      c.discardActiveObject()
+      c.remove(mask)
+      mask.set({
+        absolutePositioned: true,
+        selectable: false,
+        evented: false
+      })
+      target.set({ clipPath: mask })
+      target.dirty = true
+      c.setActiveObject(target)
+    })
+    setLayerContextMenu(null)
+  }, [runCanvasMutation, selectedObjectIds])
+
+  const releaseClipMask = useCallback(
+    async (targetObject = null) => {
+      const canvas = fabricCanvas.current
+      const object = targetObject || canvas?.getActiveObject()
+      if (!canvas || !object || !object.clipPath) return
+
+      const maskClone = await object.clipPath.clone(CUSTOM_SERIALIZATION_FIELDS)
+      assignFreshIds(maskClone)
+      ensureObjectMeta(maskClone, canvas.getObjects().length)
+      maskClone.set({
+        absolutePositioned: false,
+        selectable: activeToolRef.current === 'select',
+        evented: activeToolRef.current === 'select'
+      })
+
+      runCanvasMutation((c) => {
+        object.set({ clipPath: null })
+        object.dirty = true
+        c.add(maskClone)
+        c.setActiveObject(maskClone)
+      })
+      setLayerContextMenu(null)
+    },
+    [ensureObjectMeta, runCanvasMutation]
   )
 
   const cancelPenPath = useCallback(() => {
@@ -2617,7 +2788,21 @@ function App() {
         return
       }
 
-      if (init) files.forEach(addImageFromFile)
+      if (init) {
+        files.forEach((file) => {
+          if (file.name.toLowerCase().endsWith('.svg') || file.type === 'image/svg+xml') {
+            const reader = new FileReader()
+            reader.onload = () => {
+              if (typeof reader.result === 'string') {
+                importSvgText(reader.result)
+              }
+            }
+            reader.readAsText(file)
+          } else {
+            addImageFromFile(file)
+          }
+        })
+      }
     }
 
     window.addEventListener('dragover', handleDragOver)
@@ -2626,7 +2811,7 @@ function App() {
       window.removeEventListener('dragover', handleDragOver)
       window.removeEventListener('drop', handleDrop)
     }
-  }, [addImageFromFile, init])
+  }, [addImageFromFile, importSvgText, init])
 
   const alignSelection = useCallback((mode) => {
     const canvas = fabricCanvas.current
@@ -2686,6 +2871,9 @@ function App() {
       } finally {
         if (!cancelled) {
           bootstrapReadyRef.current = true
+          if (!window.designerAPI?.isWeb && window.designerAPI?.checkForUpdates) {
+            handleCheckUpdates({ silent: true })
+          }
         }
       }
     }
@@ -2695,7 +2883,7 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [handleCheckUpdates])
 
   useEffect(() => {
     snapSettingsRef.current = {
@@ -2919,6 +3107,7 @@ function App() {
         }
         closeAppMenu()
         setSettingsOpen(false)
+        setExportModalOpen(false)
         setFontPickerOpen(false)
         setBrushSettingsOpen(false)
         setLayerContextMenu(null)
@@ -4419,30 +4608,124 @@ function App() {
                     ))}
                   </select>
                 </div>
-                {'fill' in activeObject && !isImageObject(activeObject) && (
-                  <div className="param-row">
-                    <label>{t('layers.fill')}</label>
-                    <div className="param-color-wrap">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(activeObject.fill && activeObject.fill !== 'transparent')}
-                        onChange={(event) =>
-                          applyActiveObjectUpdate({
-                            fill: event.target.checked
-                              ? settingsState.defaultColor
-                              : 'transparent'
-                          })
-                        }
-                      />
-                      <input
-                        type="color"
-                        disabled={!activeObject.fill || activeObject.fill === 'transparent'}
-                        value={toInputColor(activeObject.fill, settingsState.defaultColor)}
-                        onChange={(event) => applyActiveObjectUpdate({ fill: event.target.value })}
-                      />
-                    </div>
-                  </div>
-                )}
+                {'fill' in activeObject && !isImageObject(activeObject) && (() => {
+                  const fillIsGradient = isGradientFill(activeObject.fill)
+                  const fillMode = fillIsGradient ? activeObject.fill.type : 'solid'
+                  const [gradC1, gradC2] = getGradientStops(
+                    activeObject.fill,
+                    settingsState.defaultColor
+                  )
+                  const gradAngle = getGradientAngle(activeObject.fill)
+                  const fillEnabled = Boolean(activeObject.fill && activeObject.fill !== 'transparent')
+
+                  return (
+                    <>
+                      <div className="param-row">
+                        <label>{t('layers.fill')}</label>
+                        <div className="param-color-wrap">
+                          <input
+                            type="checkbox"
+                            checked={fillEnabled}
+                            onChange={(event) =>
+                              applyActiveObjectUpdate({
+                                fill: event.target.checked
+                                  ? settingsState.defaultColor
+                                  : 'transparent'
+                              })
+                            }
+                          />
+                          <select
+                            className="param-select param-select-compact"
+                            disabled={!fillEnabled}
+                            value={fillMode}
+                            onChange={(event) => {
+                              const nextMode = event.target.value
+                              if (nextMode === 'solid') {
+                                applyActiveObjectUpdate({ fill: gradC1 })
+                              } else {
+                                applyActiveObjectUpdate({
+                                  fill: buildGradientFill(nextMode, gradC1, gradC2, gradAngle)
+                                })
+                              }
+                            }}
+                          >
+                            <option value="solid">{t('layers.fillSolid')}</option>
+                            <option value="linear">{t('layers.fillLinear')}</option>
+                            <option value="radial">{t('layers.fillRadial')}</option>
+                          </select>
+                          {!fillIsGradient && (
+                            <input
+                              type="color"
+                              disabled={!fillEnabled}
+                              value={toInputColor(activeObject.fill, settingsState.defaultColor)}
+                              onChange={(event) =>
+                                applyActiveObjectUpdate({ fill: event.target.value })
+                              }
+                            />
+                          )}
+                        </div>
+                      </div>
+                      {fillEnabled && fillIsGradient && (
+                        <>
+                          <div className="param-row">
+                            <label>{t('layers.gradientColors')}</label>
+                            <div className="param-btn-group">
+                              <input
+                                type="color"
+                                value={gradC1}
+                                onChange={(event) =>
+                                  applyActiveObjectUpdate({
+                                    fill: buildGradientFill(
+                                      fillMode,
+                                      event.target.value,
+                                      gradC2,
+                                      gradAngle
+                                    )
+                                  })
+                                }
+                              />
+                              <input
+                                type="color"
+                                value={gradC2}
+                                onChange={(event) =>
+                                  applyActiveObjectUpdate({
+                                    fill: buildGradientFill(
+                                      fillMode,
+                                      gradC1,
+                                      event.target.value,
+                                      gradAngle
+                                    )
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
+                          {fillMode === 'linear' && (
+                            <div className="param-row">
+                              <label>{t('layers.gradientAngle')}</label>
+                              <input
+                                type="number"
+                                min="0"
+                                max="360"
+                                value={gradAngle}
+                                onChange={(event) =>
+                                  applyActiveObjectUpdate({
+                                    fill: buildGradientFill(
+                                      'linear',
+                                      gradC1,
+                                      gradC2,
+                                      Number.parseFloat(event.target.value) || 0
+                                    )
+                                  })
+                                }
+                              />
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </>
+                  )
+                })()}
                 {!isImageObject(activeObject) && !isGroupObject(activeObject) && (
                   <>
                     <div className="param-row">
@@ -4965,6 +5248,22 @@ function App() {
                       onClick={groupSelectedLayers}
                     >
                       {t('layers.group')}
+                    </button>
+                  )}
+                  {selectedObjectIds.length === 2 && (
+                    <button
+                      className="layer-context-item"
+                      onClick={applyClipMaskFromSelection}
+                    >
+                      {t('layers.useAsMask')}
+                    </button>
+                  )}
+                  {Boolean(targetLayer.ref?.clipPath) && (
+                    <button
+                      className="layer-context-item"
+                      onClick={() => releaseClipMask(targetLayer.ref)}
+                    >
+                      {t('layers.releaseMask')}
                     </button>
                   )}
                   <button
@@ -6137,6 +6436,50 @@ function App() {
                           <p>{t('settings.version')} {appInfo.version}</p>
                         </div>
                       </div>
+
+                      {!window.designerAPI?.isWeb && (
+                        <div className="settings-group">
+                          <div className="settings-row">
+                            <span>{t('updates.title')}</span>
+                            <div className="param-btn-group">
+                              {updateState.status === 'available' ? (
+                                <button
+                                  className="settings-action-btn"
+                                  onClick={handleInstallUpdate}
+                                >
+                                  {t('updates.install', { version: updateState.version })}
+                                </button>
+                              ) : (
+                                <button
+                                  className="settings-action-btn"
+                                  onClick={() => handleCheckUpdates({ silent: false })}
+                                  disabled={
+                                    updateState.status === 'checking' ||
+                                    updateState.status === 'installing'
+                                  }
+                                >
+                                  {updateState.status === 'checking'
+                                    ? t('updates.checking')
+                                    : updateState.status === 'installing'
+                                      ? t('updates.installing')
+                                      : t('updates.check')}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {updateState.status === 'latest' && (
+                            <p className="update-status-text">{t('updates.latest')}</p>
+                          )}
+                          {updateState.status === 'available' && (
+                            <p className="update-status-text accent">
+                              {t('updates.available', { version: updateState.version })}
+                            </p>
+                          )}
+                          {updateState.status === 'error' && (
+                            <p className="update-status-text error">{updateState.error}</p>
+                          )}
+                        </div>
+                      )}
                     </section>
                   )}
                 </div>
@@ -6145,6 +6488,139 @@ function App() {
           </div>
         </div>
       )}
+
+      {exportModalOpen && (
+        <div className="project-setup-overlay" onClick={() => setExportModalOpen(false)}>
+          <div
+            className="project-setup-modal export-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="project-setup-header">
+              <h2>{t('export.title')}</h2>
+              <button
+                className="icon-btn"
+                onClick={() => setExportModalOpen(false)}
+                title={t('settings.close')}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="export-modal-body">
+              <div className="param-row">
+                <label>{t('export.format')}</label>
+                <div className="export-chip-group">
+                  {['png', 'jpeg', 'svg', 'pdf'].map((fmt) => (
+                    <button
+                      key={fmt}
+                      className={`export-chip ${exportConfig.format === fmt ? 'active' : ''}`}
+                      onClick={() => setExportConfig((curr) => ({ ...curr, format: fmt }))}
+                    >
+                      {fmt.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {exportConfig.format !== 'svg' && (
+                <div className="param-row">
+                  <label>{t('export.scale')}</label>
+                  <div className="export-chip-group">
+                    {[1, 2, 3, 4].map((scaleVal) => (
+                      <button
+                        key={scaleVal}
+                        className={`export-chip ${exportConfig.scale === scaleVal ? 'active' : ''}`}
+                        onClick={() => setExportConfig((curr) => ({ ...curr, scale: scaleVal }))}
+                      >
+                        {scaleVal}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(exportConfig.format === 'jpeg' || exportConfig.format === 'pdf') && (
+                <div className="param-row">
+                  <label>
+                    {t('export.quality')} ({exportConfig.quality}%)
+                  </label>
+                  <input
+                    type="range"
+                    min="10"
+                    max="100"
+                    value={exportConfig.quality}
+                    onChange={(event) =>
+                      setExportConfig((curr) => ({
+                        ...curr,
+                        quality: Number.parseInt(event.target.value, 10) || 92
+                      }))
+                    }
+                  />
+                </div>
+              )}
+
+              {(exportConfig.format === 'png' || exportConfig.format === 'svg') && (
+                <div className="param-row">
+                  <label>{t('export.transparentBg')}</label>
+                  <input
+                    type="checkbox"
+                    checked={exportConfig.transparent}
+                    onChange={(event) =>
+                      setExportConfig((curr) => ({
+                        ...curr,
+                        transparent: event.target.checked
+                      }))
+                    }
+                  />
+                </div>
+              )}
+
+              {exportConfig.format !== 'svg' && (
+                <div className="export-dimensions">
+                  <span>{t('export.outputSize')}</span>
+                  <strong>
+                    {Math.round(size.w * exportConfig.scale)} × {Math.round(size.h * exportConfig.scale)} px
+                  </strong>
+                </div>
+              )}
+            </div>
+            <div className="project-setup-actions">
+              <button
+                className="start-secondary-btn"
+                onClick={() => setExportModalOpen(false)}
+              >
+                {t('export.cancel')}
+              </button>
+              <button
+                className="start-primary-btn"
+                onClick={() => handleExport(exportConfig.format, exportConfig)}
+              >
+                <Download size={16} />
+                <span>{t('export.action')}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!window.designerAPI?.isWeb &&
+        updateState.status === 'available' &&
+        !updateBannerDismissed && (
+          <div className="update-banner">
+            <span>{t('updates.available', { version: updateState.version })}</span>
+            <div className="update-banner-actions">
+              <button className="settings-action-btn" onClick={handleInstallUpdate}>
+                {t('updates.install', { version: updateState.version })}
+              </button>
+              <button
+                className="icon-btn"
+                onClick={() => setUpdateBannerDismissed(true)}
+                title={t('settings.close')}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        )}
 
       {menuOpen && (
         <div className="nav-overlay" onClick={closeAppMenu}>
@@ -6180,7 +6656,17 @@ function App() {
                       <Image size={18} />
                       <span>{t('menu.openFile')}</span>
                     </button>
-                    <button className="nav-item" onClick={() => setMenuView('export')}>
+                    <button
+                      className="nav-item"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        setExportConfig((current) => ({
+                          ...current,
+                          transparent: Boolean(currentProject.transparentBackground)
+                        }))
+                        setExportModalOpen(true)
+                      }}
+                    >
                       <Download size={18} />
                       <span>{t('menu.export')}</span>
                       <ChevronRight size={16} />
@@ -6201,27 +6687,6 @@ function App() {
                   <Info size={18} />
                   <span>{t('menu.about')}</span>
                   <ChevronRight size={16} />
-                </button>
-              </>
-            )}
-
-            {menuView === 'export' && (
-              <>
-                <button className="nav-item nav-back" onClick={() => setMenuView('main')}>
-                  <MoveLeft size={16} />
-                  <span>{t('menu.back')}</span>
-                </button>
-                <button className="nav-item" onClick={() => handleExport('png')}>
-                  <span>PNG</span>
-                </button>
-                <button className="nav-item" onClick={() => handleExport('jpeg')}>
-                  <span>JPEG</span>
-                </button>
-                <button className="nav-item" onClick={() => handleExport('svg')}>
-                  <span>SVG</span>
-                </button>
-                <button className="nav-item" onClick={() => handleExport('pdf')}>
-                  <span>PDF</span>
                 </button>
               </>
             )}

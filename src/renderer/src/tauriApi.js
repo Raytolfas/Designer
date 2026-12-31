@@ -1,9 +1,12 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { openUrl } from '@tauri-apps/plugin-opener'
+import { relaunch } from '@tauri-apps/plugin-process'
+import { check } from '@tauri-apps/plugin-updater'
 import * as ort from 'onnxruntime-web'
 
 let cachedTauriOrtSession = null
+let pendingUpdateHandle = null
 
 const toBase64 = (bytes) => {
   const uint8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
@@ -107,6 +110,43 @@ export const tauriApi = {
   onAppCloseRequested: createEventSubscriber('app-close-requested'),
 
   onOpenFilePath: createEventSubscriber('open-file-path'),
+
+  checkForUpdates: async () => {
+    try {
+      const update = await check()
+      if (!update) {
+        pendingUpdateHandle = null
+        return { available: false }
+      }
+      pendingUpdateHandle = update
+      return {
+        available: true,
+        version: update.version,
+        notes: update.body || ''
+      }
+    } catch (err) {
+      return {
+        available: false,
+        error: err?.message || String(err)
+      }
+    }
+  },
+
+  installUpdate: async () => {
+    try {
+      const update = pendingUpdateHandle || (await check())
+      if (!update) return { installed: false }
+      await update.downloadAndInstall()
+      pendingUpdateHandle = null
+      await relaunch()
+      return { installed: true }
+    } catch (err) {
+      return {
+        installed: false,
+        error: err?.message || String(err)
+      }
+    }
+  },
 
   removeBackground: async ({ tensorData }) => {
     try {

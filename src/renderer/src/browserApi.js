@@ -59,7 +59,7 @@ export const browserApi = {
       settings,
       appInfo: {
         name: 'Raytolfas Designer',
-        version: '1.1.0',
+        version: '1.2.0',
         links: [
           { label: 'Website', url: 'https://designer.raytolfas.com' },
           { label: 'Raytolfas', url: 'https://raytolfas.com' },
@@ -223,6 +223,8 @@ export const browserApi = {
   getPathForFile: (file) => file?.name || '',
   cancelAppClose: () => {},
   confirmAppClose: () => {},
+  checkForUpdates: async () => ({ available: false }),
+  installUpdate: async () => ({ installed: false }),
 
   removeBackground: async ({ tensorData }) => {
     try {

@@ -100,6 +100,13 @@
     "bringToFront": "На передній план",
     "sendToBack": "На задній план",
     "ungroup": "Розгрупувати",
+    "fillSolid": "Колір",
+    "fillLinear": "Лінійний",
+    "fillRadial": "Радіальний",
+    "gradientColors": "Кольори",
+    "gradientAngle": "Кут",
+    "useAsMask": "Використати як маску",
+    "releaseMask": "Зняти маску",
     "vectorize": "Векторизувати в SVG",
     "vectorizeBw": "Векторизувати (Ч/Б)",
     "vectorizing": "Векторизація...",
@@ -213,5 +220,25 @@
     "clearRecentFonts": "Очистити",
     "languageSelect": "Мова інтерфейсу",
     "version": "Версія"
+  },
+  "export": {
+    "title": "Експорт",
+    "format": "Формат",
+    "scale": "Масштаб",
+    "quality": "Якість",
+    "transparentBg": "Прозорий фон",
+    "outputSize": "Підсумковий розмір",
+    "cancel": "Скасувати",
+    "action": "Експортувати",
+    "failed": "Не вдалося експортувати зображення."
+  },
+  "updates": {
+    "title": "Оновлення",
+    "check": "Перевірити оновлення",
+    "checking": "Перевірка...",
+    "installing": "Встановлення...",
+    "latest": "Встановлена остання версія.",
+    "available": "Доступна версія {version}",
+    "install": "Оновити до {version}"
   }
 }

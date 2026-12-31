@@ -100,6 +100,13 @@
     "bringToFront": "На передний план",
     "sendToBack": "На задний план",
     "ungroup": "Разгруппировать",
+    "fillSolid": "Цвет",
+    "fillLinear": "Линейный",
+    "fillRadial": "Радиальный",
+    "gradientColors": "Цвета",
+    "gradientAngle": "Угол",
+    "useAsMask": "Использовать как маску",
+    "releaseMask": "Снять маску",
     "vectorize": "Векторизовать в SVG",
     "vectorizeBw": "Векторизовать (Ч/Б)",
     "vectorizing": "Векторизация...",
@@ -213,5 +220,25 @@
     "clearRecentFonts": "Очистить",
     "languageSelect": "Язык интерфейса",
     "version": "Версия"
+  },
+  "export": {
+    "title": "Экспорт",
+    "format": "Формат",
+    "scale": "Масштаб",
+    "quality": "Качество",
+    "transparentBg": "Прозрачный фон",
+    "outputSize": "Итоговый размер",
+    "cancel": "Отмена",
+    "action": "Экспортировать",
+    "failed": "Не удалось экспортировать изображение."
+  },
+  "updates": {
+    "title": "Обновления",
+    "check": "Проверить обновления",
+    "checking": "Проверка...",
+    "installing": "Установка...",
+    "latest": "Установлена последняя версия.",
+    "available": "Доступна версия {version}",
+    "install": "Обновить до {version}"
   }
 }
