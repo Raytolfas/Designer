@@ -61,7 +61,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZFMTI4Q0NCNkU2QTk0QzkKUldUSmxHcHV5NHdTYnViSk1wbFBZOERMRGl2UDNhcmkwa1RKaDZQbUhWRXdvVkk0WFloNFBoTHoK",
       "endpoints": [
         "https://github.com/Raytolfas/Designer/releases/latest/download/latest.json"
       ]
